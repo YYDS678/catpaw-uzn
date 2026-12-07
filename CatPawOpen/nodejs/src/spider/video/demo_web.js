@@ -139,29 +139,34 @@ async function category(inReq, _outResp) {
     };
 }
 
+async function fetchVodDetail(id) {
+    const res = await request(url + `?ac=detail&ids=${encodeURIComponent(id)}`);
+    const data = res?.list?.[0];
+    if (!data) return null;
+    const vod = {
+        vod_id: data.vod_id,
+        vod_name: data.vod_name,
+        vod_pic: data.vod_pic,
+        type_name: data.type_name,
+        vod_year: data.vod_year,
+        vod_area: data.vod_area,
+        vod_remarks: data.vod_remarks,
+        vod_actor: data.vod_actor,
+        vod_director: data.vod_director,
+        vod_content: (data.vod_content || '').trim(),
+        vod_play_from: data.vod_play_from,
+        vod_play_url: data.vod_play_url,
+    };
+    vod.likes = testSiteLikes;
+    return vod;
+}
+
 async function detail(inReq, _outResp) {
     const ids = !Array.isArray(inReq.body.id) ? [inReq.body.id] : inReq.body.id;
     const videos = [];
     for (const id of ids) {
-        const res = await request(url + `?ac=detail&ids=${id}`);
-        const data = res?.list?.[0];
-        if (!data) continue;
-        let vod = {
-            vod_id: data.vod_id,
-            vod_name: data.vod_name,
-            vod_pic: data.vod_pic,
-            type_name: data.type_name,
-            vod_year: data.vod_year,
-            vod_area: data.vod_area,
-            vod_remarks: data.vod_remarks,
-            vod_actor: data.vod_actor,
-            vod_director: data.vod_director,
-            vod_content: (data.vod_content || '').trim(),
-            vod_play_from: data.vod_play_from,
-            vod_play_url: data.vod_play_url,
-        };
-        vod.likes = testSiteLikes;
-        videos.push(vod);
+        const vod = await fetchVodDetail(id);
+        if (vod) videos.push(vod);
     }
     return {
         list: videos,
@@ -1518,13 +1523,30 @@ function renderWebPage({ prefix, categories: classList, initialVideos, pageInfo,
             }
         }
 
-        // 点击打开原生视频详情页
-        function openDetail(vodId, vodName, vodPic) {
-            triggerAction('openVodDetail', {
-                vod_id: String(vodId),
-                vod_name: String(vodName || ''),
-                vod_pic: String(vodPic || ''),
-            });
+        window.__vodList = [];
+
+        function escapeAttrHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        // 点击跳转到 Web 视频详情页
+        function openDetail(vodId) {
+            if (!vodId) {
+                showToast('缺少视频 ID，无法打开详情页', false);
+                return;
+            }
+            window.location.href = API_PREFIX + '/web/detail?id=' + encodeURIComponent(String(vodId));
+        }
+
+        function openDetailByIdx(idx) {
+            const vod = window.__vodList && window.__vodList[idx];
+            if (!vod) return;
+            openDetail(vod.vod_id);
         }
 
         // 点击直接唤起原生播放器起播（可选指定起始秒数 progress_seconds）
@@ -1540,6 +1562,12 @@ function renderWebPage({ prefix, categories: classList, initialVideos, pageInfo,
             triggerAction('openVideoPlayer', opt);
         }
 
+        function playVideoByIdx(idx, progressSeconds) {
+            const vod = window.__vodList && window.__vodList[idx];
+            if (!vod) return;
+            playVideo(vod.vod_id, vod.vod_name, vod.vod_pic, progressSeconds);
+        }
+
         // 跳转原生聚合搜索
         function openNativeSearch() {
             const wd = document.getElementById('search-input').value.trim();
@@ -1548,27 +1576,28 @@ function renderWebPage({ prefix, categories: classList, initialVideos, pageInfo,
 
         // 渲染单个视频卡片
         function createVideoCardHtml(vod) {
-            const safeName = (vod.vod_name || '未知片名').replace(/"/g, '&quot;');
-            const safePic = vod.vod_pic || FALLBACK_POSTER;
-            const remarks = vod.vod_remarks ? \`<div class="badge-remarks">\${vod.vod_remarks}</div>\` : '';
-            const typeBadge = vod.type_name ? \`<div class="badge-type">\${vod.type_name}</div>\` : '';
+            const idx = window.__vodList.push(vod) - 1;
+            const safeName = escapeAttrHtml(vod.vod_name || '未知片名');
+            const safePic = escapeAttrHtml(vod.vod_pic || FALLBACK_POSTER);
+            const remarks = vod.vod_remarks ? \`<div class="badge-remarks">\${escapeAttrHtml(vod.vod_remarks)}</div>\` : '';
+            const typeBadge = vod.type_name ? \`<div class="badge-type">\${escapeAttrHtml(vod.type_name)}</div>\` : '';
 
             return \`
             <div class="video-card">
-                <div class="poster-wrap" onclick="openDetail('\${vod.vod_id}', '\${safeName}', '\${safePic}')">
+                <div class="poster-wrap" onclick="openDetailByIdx(\${idx})">
                     <img class="poster-img" src="\${safePic}" alt="\${safeName}" loading="lazy" onerror="this.onerror=null;this.src='\${FALLBACK_POSTER}';">
                     \${remarks}
                     \${typeBadge}
-                    <div class="play-overlay-btn" title="立即播放" onclick="event.stopPropagation(); playVideo('\${vod.vod_id}', '\${safeName}', '\${safePic}')">
+                    <div class="play-overlay-btn" title="立即播放" onclick="event.stopPropagation(); playVideoByIdx(\${idx})">
                         <div class="play-icon-circle">▶</div>
                     </div>
                 </div>
                 <div class="card-body">
-                    <div class="vod-title" title="\${safeName}" onclick="openDetail('\${vod.vod_id}', '\${safeName}', '\${safePic}')">\${safeName}</div>
+                    <div class="vod-title" title="\${safeName}" onclick="openDetailByIdx(\${idx})">\${safeName}</div>
                     <div class="card-btn-bar">
-                        <button class="btn-card-action btn-card-detail" onclick="openDetail('\${vod.vod_id}', '\${safeName}', '\${safePic}')">详情</button>
-                        <button class="btn-card-action btn-card-play" onclick="playVideo('\${vod.vod_id}', '\${safeName}', '\${safePic}')">▶ 播放</button>
-                        <button class="btn-card-action btn-card-play-at" onclick="playVideo('\${vod.vod_id}', '\${safeName}', '\${safePic}', 118)" title="测试指定从 01:58 (118秒) 起播">⏱ 1:58</button>
+                        <button class="btn-card-action btn-card-detail" onclick="openDetailByIdx(\${idx})">详情</button>
+                        <button class="btn-card-action btn-card-play" onclick="playVideoByIdx(\${idx})">▶ 播放</button>
+                        <button class="btn-card-action btn-card-play-at" onclick="playVideoByIdx(\${idx}, 118)" title="测试指定从 01:58 (118秒) 起播">⏱ 1:58</button>
                     </div>
                 </div>
             </div>
@@ -1583,6 +1612,7 @@ function renderWebPage({ prefix, categories: classList, initialVideos, pageInfo,
 
             if (!append) {
                 grid.innerHTML = '';
+                window.__vodList = [];
             }
 
             if (!list || list.length === 0) {
@@ -1960,6 +1990,762 @@ async function web(inReq, outResp) {
     return html;
 }
 
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function stripHtmlTags(str) {
+    return String(str ?? '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function parsePlayLines(vod) {
+    const fromRaw = String(vod?.vod_play_from || '').trim();
+    const urlRaw = String(vod?.vod_play_url || '').trim();
+    if (!urlRaw) return [];
+
+    const flags = fromRaw ? fromRaw.split('$$$') : [];
+    return urlRaw
+        .split('$$$')
+        .map((group, idx) => {
+            const lineName = (flags[idx] || `线路${idx + 1}`).trim();
+            const episodes = group
+                .split('#')
+                .map((ep, epIdx) => {
+                    const raw = ep.trim();
+                    if (!raw) return null;
+                    const sepIdx = raw.indexOf('$');
+                    const epName = sepIdx >= 0 ? raw.slice(0, sepIdx).trim() : `第${epIdx + 1}集`;
+                    const epUrl = sepIdx >= 0 ? raw.slice(sepIdx + 1).trim() : raw;
+                    return {
+                        name: epName || `第${epIdx + 1}集`,
+                        url: epUrl,
+                    };
+                })
+                .filter(Boolean);
+            return { name: lineName, episodes };
+        })
+        .filter((line) => line.episodes.length > 0);
+}
+
+function renderWebDetailPage({ prefix, vod, errorMsg }) {
+    const playLines = vod ? parsePlayLines(vod) : [];
+    const currentId = vod ? String(vod.vod_id || '') : '';
+    const likes = (vod?.likes || []).filter((item) => String(item.vod_id || '') !== currentId).slice(0, 12);
+
+    const safeVodJson = JSON.stringify(
+        vod
+            ? {
+                  vod_id: String(vod.vod_id || ''),
+                  vod_name: String(vod.vod_name || ''),
+                  vod_pic: String(vod.vod_pic || ''),
+              }
+            : null
+    ).replace(/</g, '\\u003c');
+    const safeLinesJson = JSON.stringify(playLines).replace(/</g, '\\u003c');
+
+    const titleText = vod?.vod_name ? `${vod.vod_name} - 视频详情` : '视频详情';
+    const contentText = stripHtmlTags(vod?.vod_content) || '暂无剧情简介';
+    const metaTags = [vod?.type_name, vod?.vod_year, vod?.vod_area].filter(Boolean);
+
+    const heroHtml = vod
+        ? `
+        <section class="detail-hero">
+            <div class="detail-poster-wrap">
+                <img class="detail-poster" src="${escapeHtml(vod.vod_pic || '')}" alt="${escapeHtml(vod.vod_name)}" onerror="this.onerror=null;this.src=FALLBACK_POSTER;">
+                ${vod.vod_remarks ? `<span class="detail-remarks">${escapeHtml(vod.vod_remarks)}</span>` : ''}
+            </div>
+            <div class="detail-info">
+                <h1 class="detail-title">${escapeHtml(vod.vod_name || '未知片名')}</h1>
+                ${
+                    metaTags.length > 0
+                        ? `<div class="detail-tags">${metaTags.map((t) => `<span class="detail-tag">${escapeHtml(t)}</span>`).join('')}</div>`
+                        : ''
+                }
+                <div class="detail-meta-list">
+                    ${vod.vod_director ? `<div><span class="meta-label">导演：</span>${escapeHtml(vod.vod_director)}</div>` : ''}
+                    ${vod.vod_actor ? `<div><span class="meta-label">主演：</span>${escapeHtml(vod.vod_actor)}</div>` : ''}
+                </div>
+                <p class="detail-desc">${escapeHtml(contentText)}</p>
+                <div class="detail-actions">
+                    <button class="btn-primary-play" onclick="playCurrent()">▶ 立即播放</button>
+                    <button class="btn-secondary-action" onclick="openNativeDetail()">📱 原生详情</button>
+                    <button class="btn-secondary-action" onclick="openNativeSearch()">🔍 搜同片</button>
+                </div>
+            </div>
+        </section>
+
+        <section class="episodes-section">
+            <div class="section-header">
+                <div class="section-title">
+                    <span>📺</span>
+                    <span>选集播放</span>
+                </div>
+                <span id="ep-summary" class="section-subtitle">${
+                    playLines.length > 0
+                        ? `${escapeHtml(playLines[0].name)} · 共 ${playLines[0].episodes.length} 集`
+                        : '暂无可播剧集'
+                }</span>
+            </div>
+            ${
+                playLines.length > 0
+                    ? `<div id="line-tabs" class="line-tabs"></div>
+                       <div id="episode-grid" class="episode-grid"></div>`
+                    : '<div class="empty-inline">暂未获取到播放线路或剧集信息</div>'
+            }
+        </section>
+        ${
+            likes.length > 0
+                ? `<section class="likes-section">
+                    <div class="section-header">
+                        <div class="section-title">
+                            <span>✨</span>
+                            <span>猜你喜欢</span>
+                        </div>
+                        <span class="section-subtitle">点击查看详情</span>
+                    </div>
+                    <div class="likes-grid">
+                        ${likes
+                            .map(
+                                (item) => `
+                        <a class="like-card" href="${escapeHtml(prefix)}/web/detail?id=${encodeURIComponent(String(item.vod_id))}">
+                            <div class="like-poster-wrap">
+                                <img class="like-poster" src="${escapeHtml(item.vod_pic || '')}" alt="${escapeHtml(item.vod_name)}" loading="lazy" onerror="this.onerror=null;this.src=FALLBACK_POSTER;">
+                                ${item.vod_remarks ? `<span class="like-remarks">${escapeHtml(item.vod_remarks)}</span>` : ''}
+                            </div>
+                            <div class="like-title">${escapeHtml(item.vod_name || '未知片名')}</div>
+                        </a>`
+                            )
+                            .join('')}
+                    </div>
+                </section>`
+                : ''
+        }`
+        : `
+        <section class="error-card">
+            <div class="error-icon">📭</div>
+            <div class="error-title">${escapeHtml(errorMsg || '未找到该视频详情')}</div>
+            <p class="error-sub">请返回视频列表重新选择其他内容。</p>
+            <a class="btn-primary-play" href="${escapeHtml(prefix)}/web">返回首页</a>
+        </section>`;
+
+    return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>${escapeHtml(titleText)}</title>
+    <style>
+        :root {
+            --bg: #0b0f19;
+            --bg-card: #151d30;
+            --bg-card-hover: #1c2740;
+            --text-main: #f8fafc;
+            --text-sub: #94a3b8;
+            --text-muted: #64748b;
+            --border: rgba(255, 255, 255, 0.08);
+            --primary: #6366f1;
+            --primary-gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #ec4899 100%);
+            --radius-lg: 14px;
+            --radius-md: 10px;
+            --radius-sm: 8px;
+        }
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background: var(--bg);
+            color: var(--text-main);
+            min-height: 100vh;
+            padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
+        }
+        a {
+            color: inherit;
+            text-decoration: none;
+        }
+        .navbar {
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            background: rgba(11, 15, 25, 0.85);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border-bottom: 1px solid var(--border);
+            padding: 10px 16px;
+            padding-top: calc(10px + env(safe-area-inset-top, 0px));
+        }
+        .nav-inner {
+            max-width: 1080px;
+            margin: 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+        .nav-left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+        }
+        .btn-nav {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 7px 12px;
+            border-radius: 20px;
+            border: 1px solid var(--border);
+            background: rgba(255, 255, 255, 0.06);
+            color: var(--text-main);
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .btn-nav:active {
+            transform: scale(0.96);
+        }
+        .nav-page-title {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-sub);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .main-container {
+            max-width: 1080px;
+            margin: 0 auto;
+            padding: 18px 16px;
+        }
+        .detail-hero {
+            display: grid;
+            grid-template-columns: 200px 1fr;
+            gap: 22px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 18px;
+        }
+        .detail-poster-wrap {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 3 / 4.2;
+            border-radius: var(--radius-md);
+            overflow: hidden;
+            background: #0f172a;
+            box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+        }
+        .detail-poster {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        .detail-remarks {
+            position: absolute;
+            right: 8px;
+            bottom: 8px;
+            background: rgba(15, 23, 42, 0.85);
+            color: #e2e8f0;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 6px;
+            font-size: 11px;
+            padding: 3px 8px;
+        }
+        .detail-info {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            min-width: 0;
+        }
+        .detail-title {
+            font-size: 22px;
+            line-height: 1.3;
+            font-weight: 700;
+        }
+        .detail-tags {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .detail-tag {
+            font-size: 12px;
+            color: #c7d2fe;
+            background: rgba(99, 102, 241, 0.16);
+            border: 1px solid rgba(99, 102, 241, 0.35);
+            border-radius: 999px;
+            padding: 3px 10px;
+        }
+        .detail-meta-list {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            font-size: 13px;
+            color: var(--text-sub);
+            line-height: 1.5;
+        }
+        .meta-label {
+            color: var(--text-muted);
+        }
+        .detail-desc {
+            font-size: 13px;
+            line-height: 1.65;
+            color: var(--text-sub);
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 4;
+            overflow: hidden;
+        }
+        .detail-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-top: auto;
+            padding-top: 4px;
+        }
+        .btn-primary-play {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 10px 20px;
+            border-radius: 22px;
+            border: none;
+            background: var(--primary-gradient);
+            color: #ffffff;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35);
+        }
+        .btn-primary-play:active,
+        .btn-secondary-action:active {
+            transform: scale(0.97);
+        }
+        .btn-secondary-action {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            padding: 10px 16px;
+            border-radius: 22px;
+            border: 1px solid var(--border);
+            background: rgba(255, 255, 255, 0.06);
+            color: var(--text-main);
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+        }
+        .episodes-section,
+        .likes-section {
+            margin-top: 22px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 16px;
+        }
+        .section-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+        .section-title {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 16px;
+            font-weight: 600;
+        }
+        .section-subtitle {
+            font-size: 12px;
+            color: var(--text-muted);
+        }
+        .line-tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+        .line-tab {
+            padding: 6px 14px;
+            border-radius: 18px;
+            border: 1px solid var(--border);
+            background: rgba(255, 255, 255, 0.04);
+            color: var(--text-sub);
+            font-size: 13px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .line-tab.active {
+            background: rgba(99, 102, 241, 0.22);
+            border-color: rgba(99, 102, 241, 0.65);
+            color: #ffffff;
+            font-weight: 600;
+        }
+        .episode-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
+            gap: 10px;
+        }
+        .ep-btn {
+            padding: 9px 10px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border);
+            background: rgba(255, 255, 255, 0.04);
+            color: var(--text-main);
+            font-size: 13px;
+            cursor: pointer;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            text-align: center;
+            transition: all 0.15s ease;
+        }
+        .ep-btn:hover {
+            background: var(--bg-card-hover);
+            border-color: rgba(99, 102, 241, 0.45);
+        }
+        .ep-btn.active {
+            background: var(--primary-gradient);
+            border-color: transparent;
+            color: #ffffff;
+            font-weight: 600;
+        }
+        .likes-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+            gap: 12px;
+        }
+        .like-card {
+            display: block;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            overflow: hidden;
+            transition: transform 0.15s ease;
+        }
+        .like-card:hover {
+            transform: translateY(-2px);
+        }
+        .like-poster-wrap {
+            position: relative;
+            aspect-ratio: 3 / 4.2;
+            background: #0f172a;
+        }
+        .like-poster {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        .like-remarks {
+            position: absolute;
+            right: 6px;
+            bottom: 6px;
+            font-size: 10px;
+            padding: 2px 6px;
+            border-radius: 4px;
+            background: rgba(15, 23, 42, 0.85);
+            color: #e2e8f0;
+        }
+        .like-title {
+            padding: 8px;
+            font-size: 12px;
+            line-height: 1.35;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .empty-inline {
+            text-align: center;
+            padding: 24px 0;
+            font-size: 13px;
+            color: var(--text-muted);
+        }
+        .error-card {
+            text-align: center;
+            padding: 56px 20px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+        }
+        .error-icon {
+            font-size: 44px;
+            margin-bottom: 10px;
+        }
+        .error-title {
+            font-size: 18px;
+            font-weight: 600;
+            margin-bottom: 6px;
+        }
+        .error-sub {
+            font-size: 13px;
+            color: var(--text-sub);
+            margin-bottom: 20px;
+        }
+        .toast-box {
+            position: fixed;
+            bottom: calc(24px + env(safe-area-inset-bottom, 20px));
+            left: 50%;
+            transform: translateX(-50%) translateY(30px);
+            background: rgba(15, 23, 42, 0.94);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            color: #ffffff;
+            padding: 10px 18px;
+            border-radius: 24px;
+            font-size: 13px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+            z-index: 1000;
+            opacity: 0;
+            pointer-events: none;
+            transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+            max-width: 90vw;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .toast-box.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+        .toast-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--primary);
+        }
+        @media (max-width: 640px) {
+            .detail-hero {
+                grid-template-columns: 1fr;
+                padding: 14px;
+            }
+            .detail-poster-wrap {
+                max-width: 180px;
+                margin: 0 auto;
+            }
+            .detail-title {
+                font-size: 19px;
+                text-align: center;
+            }
+            .detail-tags {
+                justify-content: center;
+            }
+            .detail-actions {
+                justify-content: center;
+            }
+            .episode-grid {
+                grid-template-columns: repeat(3, 1fr);
+            }
+            .likes-grid {
+                grid-template-columns: repeat(3, 1fr);
+            }
+        }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-inner">
+            <div class="nav-left">
+                <button class="btn-nav" onclick="goBack()">← 返回</button>
+                <a class="btn-nav" href="${escapeHtml(prefix)}/web">🏠 首页</a>
+                <span class="nav-page-title">${escapeHtml(vod?.vod_name || '视频详情')}</span>
+            </div>
+            ${vod ? `<button class="btn-nav" onclick="openNativeDetail()">📱 原生详情</button>` : ''}
+        </div>
+    </nav>
+
+    <main class="main-container">
+        ${heroHtml}
+    </main>
+
+    <div id="toast-box" class="toast-box">
+        <div class="toast-dot"></div>
+        <span id="toast-text">提示信息</span>
+    </div>
+
+    <script>
+        const API_PREFIX = '${escapeHtml(prefix)}';
+        const VOD_INFO = ${safeVodJson};
+        const PLAY_LINES = ${safeLinesJson};
+        const FALLBACK_POSTER = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='420' viewBox='0 0 300 420'><rect width='300' height='420' fill='%23151d30'/><text x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' fill='%2364748b' font-family='sans-serif' font-size='15'>暂无封面</text></svg>";
+
+        let activeLineIndex = 0;
+        let activeEpIndex = 0;
+        let toastTimer = null;
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast-box');
+            const toastText = document.getElementById('toast-text');
+            toastText.textContent = msg;
+            toast.classList.add('show');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+        }
+
+        function goBack() {
+            if (window.history.length > 1 && document.referrer && document.referrer.indexOf(window.location.origin) === 0) {
+                window.history.back();
+            } else {
+                window.location.href = API_PREFIX + '/web';
+            }
+        }
+
+        async function triggerAction(actionName, opt) {
+            showToast('正在调起 ' + actionName + '...');
+            try {
+                const res = await fetch(API_PREFIX + '/action', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: actionName, opt: opt })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    if (data.inApp) {
+                        showToast('已唤起客户端原生界面');
+                    } else {
+                        showToast('[调试] 已发送 ' + actionName + (opt.episode_name ? ' (' + opt.episode_name + ')' : ''));
+                    }
+                } else {
+                    showToast('调用失败: ' + (data.message || '未知错误'));
+                }
+                return data;
+            } catch (err) {
+                showToast('请求异常: ' + err.message);
+            }
+        }
+
+        function openNativeDetail() {
+            if (!VOD_INFO) return;
+            triggerAction('openVodDetail', VOD_INFO);
+        }
+
+        function openNativeSearch() {
+            triggerAction('openSearch', { wd: VOD_INFO ? VOD_INFO.vod_name : '' });
+        }
+
+        function playEpisode(lineIdx, epIdx) {
+            if (!VOD_INFO) return;
+            const line = PLAY_LINES[lineIdx];
+            const ep = line && line.episodes && line.episodes[epIdx];
+            activeLineIndex = lineIdx;
+            activeEpIndex = epIdx;
+            renderEpisodes();
+
+            const opt = {
+                vod_id: VOD_INFO.vod_id,
+                vod_name: VOD_INFO.vod_name,
+                vod_pic: VOD_INFO.vod_pic,
+            };
+            if (line) opt.line_from = line.name;
+            if (ep) opt.episode_name = ep.name;
+            triggerAction('openVideoPlayer', opt);
+        }
+
+        function playCurrent() {
+            if (PLAY_LINES.length > 0) {
+                playEpisode(activeLineIndex, activeEpIndex);
+            } else if (VOD_INFO) {
+                triggerAction('openVideoPlayer', VOD_INFO);
+            }
+        }
+
+        function selectLine(idx) {
+            activeLineIndex = idx;
+            activeEpIndex = 0;
+            renderLines();
+            renderEpisodes();
+        }
+
+        function renderLines() {
+            const tabsEl = document.getElementById('line-tabs');
+            if (!tabsEl || PLAY_LINES.length === 0) return;
+            tabsEl.innerHTML = '';
+            PLAY_LINES.forEach((line, idx) => {
+                const btn = document.createElement('button');
+                btn.className = 'line-tab' + (idx === activeLineIndex ? ' active' : '');
+                btn.textContent = line.name + ' (' + line.episodes.length + ')';
+                btn.onclick = () => selectLine(idx);
+                tabsEl.appendChild(btn);
+            });
+        }
+
+        function renderEpisodes() {
+            const gridEl = document.getElementById('episode-grid');
+            const summaryEl = document.getElementById('ep-summary');
+            const line = PLAY_LINES[activeLineIndex];
+            if (!gridEl || !line) return;
+
+            if (summaryEl) {
+                summaryEl.textContent = line.name + ' · 共 ' + line.episodes.length + ' 集';
+            }
+            gridEl.innerHTML = '';
+            line.episodes.forEach((ep, idx) => {
+                const btn = document.createElement('button');
+                btn.className = 'ep-btn' + (idx === activeEpIndex ? ' active' : '');
+                btn.textContent = ep.name;
+                btn.title = ep.name;
+                btn.onclick = () => playEpisode(activeLineIndex, idx);
+                gridEl.appendChild(btn);
+            });
+        }
+
+        if (PLAY_LINES.length > 0) {
+            renderLines();
+            renderEpisodes();
+        }
+    </script>
+</body>
+</html>`;
+}
+
+async function webDetail(inReq, outResp) {
+    const prefix = inReq.server.prefix;
+    const id = String(inReq.params?.id || inReq.query?.id || '').trim();
+
+    let vod = null;
+    let errorMsg = '';
+
+    if (!id) {
+        errorMsg = '缺少视频 ID 参数';
+    } else {
+        try {
+            vod = await fetchVodDetail(id);
+            if (!vod) {
+                errorMsg = '未找到该视频详情或资源已下线';
+            } else {
+                updateLikes([vod]);
+            }
+        } catch (e) {
+            console.error('Failed to get video detail in /web/detail:', e.message);
+            errorMsg = '获取视频详情失败: ' + e.message;
+        }
+    }
+
+    const html = renderWebDetailPage({ prefix, vod, errorMsg });
+    outResp.type('text/html; charset=utf-8');
+    return html;
+}
+
 async function test(inReq, outResp) {
     try {
         const printErr = function (json) {
@@ -1976,6 +2762,10 @@ async function test(inReq, outResp) {
         // 验证 Type 7 Web 主页接口
         resp = await inReq.server.inject().get(`${prefix}/web`);
         dataResult.web = { statusCode: resp.statusCode, length: resp.body ? resp.body.length : 0 };
+
+        // 验证 Type 7 Web 视频详情页接口
+        resp = await inReq.server.inject().get(`${prefix}/web/detail?id=99227`);
+        dataResult.webDetail = { statusCode: resp.statusCode, length: resp.body ? resp.body.length : 0 };
 
         // 验证 Action 接口
         resp = await inReq.server.inject().post(`${prefix}/action`).payload({
@@ -2071,6 +2861,8 @@ export default {
 
         // Type 7 Web 视频站核心路由
         fastify.get('/web', web);
+        fastify.get('/web/detail', webDetail);
+        fastify.get('/web/detail/:id', webDetail);
         fastify.get('/', (req, reply) => reply.redirect(req.server.prefix + '/web'));
         fastify.post('/action', handleAction);
         fastify.get('/action', handleAction);
