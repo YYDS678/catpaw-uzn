@@ -35,4 +35,5 @@ messageToDart({
 | `openVodDetail` | 打开视频详情页 | 打开原生的视频详情页（支持历史直跳与网页新点播） | [查看详情](./open-vod-detail.md) |
 | `openVideoPlayer` | 打开视频播放页 | 调起原生播放器起播，支持选集列表、自由切集与自动记录进度 | [查看详情](./open-video-player.md) |
 | `restartSubscription` | 重启当前订阅 | 弹窗向用户申请授权并重启当前激活的本地订阅服务 | [查看详情](./restart-subscription.md) |
+| `queryAppInfo` | 查询宿主 App 信息 | 获取壳子标识（`uzn`）、应用版本、运行平台、设备形态与系统信息 | [查看详情](./query-app-info.md) |
 

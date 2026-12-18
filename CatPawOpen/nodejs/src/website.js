@@ -3,6 +3,7 @@
  *
  * 提供可视化管理页面与配套 API：
  * - GET  /website                  管理后台页面（移动端 WebView & 桌面浏览器自适应）
+ * - GET  /website/api/app-info     通过 messageToDart 调用 queryAppInfo 获取宿主 App 信息
  * - GET  /website/api/sites        获取全部站点列表及启用状态
  * - POST /website/api/sites/toggle 切换指定站点的启用/禁用状态（持久化至 JsonDB）
  * - POST /website/api/restart      通过 messageToDart 触发 restartSubscription 重启当前订阅
@@ -64,6 +65,34 @@ export default async function registerWebsite(fastify, { spiders, spiderPrefix }
             };
         });
     };
+
+    // 查询宿主 App 信息（通过 messageToDart 调用 queryAppInfo）
+    fastify.get('/website/api/app-info', async (request, reply) => {
+        if (typeof fastify.messageToDart !== 'function') {
+            return reply.send({
+                success: false,
+                message: '当前运行环境不支持 messageToDart 通信',
+            });
+        }
+
+        const result = await fastify.messageToDart(
+            { action: 'queryAppInfo', opt: {} },
+            request
+        );
+
+        if (!result || typeof result !== 'object') {
+            return reply.send({
+                success: false,
+                message: '未连接到 UZN 客户端、客户端版本过低或请求超时',
+            });
+        }
+
+        return reply.send({
+            success: Boolean(result.success),
+            message: result.message || (result.success ? 'success' : '获取宿主 App 信息失败'),
+            data: result.data || null,
+        });
+    });
 
     // 获取站点列表及启用状态
     fastify.get('/website/api/sites', async (_request, reply) => {
@@ -265,13 +294,96 @@ const WEBSITE_HTML = `<!DOCTYPE html>
       border-radius: 16px;
       box-shadow: var(--shadow);
       overflow: hidden;
+      margin-bottom: 16px;
     }
+    .card:last-child { margin-bottom: 0; }
     .card-header {
       padding: 16px 20px;
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 12px;
+    }
+    .card-header-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge-uzn {
+      color: var(--success);
+      background: rgba(22, 163, 74, 0.12);
+      border-color: rgba(22, 163, 74, 0.3);
+      font-weight: 600;
+    }
+    .badge-warn {
+      color: var(--warn-text);
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+    }
+    .btn-ghost {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 8px;
+    }
+    .btn-ghost:hover:not(:disabled) {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+    .info-body {
+      padding: 16px 20px;
+    }
+    .info-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 12px;
+    }
+    .info-item {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      min-width: 0;
+    }
+    .info-item.span-full {
+      grid-column: 1 / -1;
+    }
+    .info-label {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .info-value {
+      font-size: 14px;
+      font-weight: 600;
+      word-break: break-all;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    .raw-details {
+      margin-top: 12px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .raw-details summary {
+      cursor: pointer;
+      user-select: none;
+    }
+    .raw-json {
+      margin-top: 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--text);
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
     }
     .card-title {
       font-size: 15px;
@@ -423,6 +535,19 @@ const WEBSITE_HTML = `<!DOCTYPE html>
 
     <div class="card">
       <div class="card-header">
+        <span class="card-title">宿主 App 信息 (queryAppInfo)</span>
+        <div class="card-header-right">
+          <span class="badge" id="appBadge">检测中...</span>
+          <button class="btn btn-ghost" id="refreshAppInfoBtn" type="button">刷新</button>
+        </div>
+      </div>
+      <div class="info-body" id="appInfoBody">
+        <div class="empty" style="padding: 12px 0;">正在调用 queryAppInfo...</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
         <span class="card-title">站点管理</span>
         <span class="badge" id="countBadge">0 / 0 已启用</span>
       </div>
@@ -439,6 +564,9 @@ const WEBSITE_HTML = `<!DOCTYPE html>
     const summaryTextEl = document.getElementById('summaryText');
     const countBadgeEl = document.getElementById('countBadge');
     const dirtyNoticeEl = document.getElementById('dirtyNotice');
+    const appBadgeEl = document.getElementById('appBadge');
+    const appInfoBodyEl = document.getElementById('appInfoBody');
+    const refreshAppInfoBtn = document.getElementById('refreshAppInfoBtn');
     const restartBtn = document.getElementById('restartBtn');
     const restartBtnText = document.getElementById('restartBtnText');
     const toastEl = document.getElementById('toast');
@@ -575,6 +703,75 @@ const WEBSITE_HTML = `<!DOCTYPE html>
       }
     });
 
+    function renderAppInfo(payload) {
+      appBadgeEl.classList.remove('badge-uzn', 'badge-warn');
+      if (!payload || !payload.success || !payload.data) {
+        appBadgeEl.textContent = '未检测到 UZN';
+        appBadgeEl.classList.add('badge-warn');
+        const reason = (payload && payload.message) ? payload.message : '未能获取宿主 App 信息';
+        appInfoBodyEl.innerHTML =
+          '<div class="empty" style="padding: 12px 0;">' + escapeHtml(reason) + '</div>' +
+          (payload
+            ? '<details class="raw-details"><summary>查看原始响应 JSON</summary><pre class="raw-json">' +
+              escapeHtml(JSON.stringify(payload, null, 2)) +
+              '</pre></details>'
+            : '');
+        return;
+      }
+
+      const d = payload.data;
+      const isUzn = d.app === 'uzn';
+      appBadgeEl.textContent = isUzn ? '运行于 UZN' : ('宿主: ' + (d.app || 'unknown'));
+      appBadgeEl.classList.add(isUzn ? 'badge-uzn' : 'badge-warn');
+
+      const items = [
+        { label: '壳子标识 (app)', value: d.app || '-' },
+        { label: '应用名称 (appName)', value: d.appName || '-' },
+        { label: '应用版本 (fullVersion)', value: d.fullVersion || d.version || '-' },
+        { label: '版本号 / 构建号', value: (d.version || '-') + (d.buildNumber ? ' (#' + d.buildNumber + ')' : '') },
+        { label: '运行平台 (platform)', value: d.platform || '-' },
+        { label: '设备形态 (deviceType)', value: d.deviceType || '-' },
+        { label: '操作系统 (os)', value: d.os || '-' },
+        { label: '系统版本 (osVersion)', value: d.osVersion || '-', spanFull: true },
+      ];
+
+      appInfoBodyEl.innerHTML =
+        '<div class="info-grid">' +
+        items.map((item) => (
+          '<div class="info-item' + (item.spanFull ? ' span-full' : '') + '">' +
+            '<div class="info-label">' + escapeHtml(item.label) + '</div>' +
+            '<div class="info-value">' + escapeHtml(item.value) + '</div>' +
+          '</div>'
+        )).join('') +
+        '</div>' +
+        '<details class="raw-details">' +
+          '<summary>查看 queryAppInfo 原始响应 JSON</summary>' +
+          '<pre class="raw-json">' + escapeHtml(JSON.stringify(payload, null, 2)) + '</pre>' +
+        '</details>';
+    }
+
+    async function loadAppInfo(manual) {
+      refreshAppInfoBtn.disabled = true;
+      try {
+        const resp = await fetch('/website/api/app-info', { cache: 'no-store' });
+        const payload = await resp.json();
+        renderAppInfo(payload);
+        if (manual) {
+          showToast(payload.success ? '已刷新宿主 App 信息' : (payload.message || '获取失败'));
+        }
+      } catch (err) {
+        renderAppInfo({ success: false, message: '请求失败: ' + err.message });
+        if (manual) {
+          showToast('请求失败: ' + err.message);
+        }
+      } finally {
+        refreshAppInfoBtn.disabled = false;
+      }
+    }
+
+    refreshAppInfoBtn.addEventListener('click', () => loadAppInfo(true));
+
+    loadAppInfo(false);
     loadSites();
   </script>
 </body>
