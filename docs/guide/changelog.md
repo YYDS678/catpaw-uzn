@@ -4,6 +4,25 @@
 
 ---
 
+## 2026-12-18
+
+### 新增 Action：`queryAppInfo` 查询宿主 App 信息
+- **宿主壳识别与环境查询**：新增 `queryAppInfo` 查询类 Action（无需传参、无需弹窗授权），遵循统一响应封套 `{ success, message, data }`；
+- **完整非敏感环境字段**：返回 `app`（UZN 固定返回 `"uzn"`，用于区分其他同类型 App 壳）、`appName`、`version`、`buildNumber`、`fullVersion`、`platform`、`deviceType`（`mobile` / `tablet` / `tv` / `desktop` / `web`）、`os` 与 `osVersion`，不暴露设备 ID 或内部订阅字段；
+- **文档同步更新**：新增 `docs/guide/actions/query-app-info.md`，并在速查表与侧边栏中完成注册。
+
+### 新增 Action：`restartSubscription` 重启当前订阅
+- **受控重启本地订阅**：新增 `restartSubscription` 指令类 Action，供站源在修改配置后请求重启当前激活的本地订阅服务（不重新下载脚本）；
+- **安全与稳定性保障**：每次调用均弹出原生确认对话框询问用户授权，用户同意后先返回成功回执再延迟约 250ms 执行重建，内置防重入、5 秒冷却节流与远端/云端源拦截机制；
+- **文档同步更新**：新增 `docs/guide/actions/restart-subscription.md`，并在速查表与侧边栏中完成注册。
+
+### 示例工程升级：CatPawOpen 新增 `/website` 测试服务管理后台
+- **可视化站点管理**：在 `CatPawOpen/nodejs` 中新增 `/website` 管理后台页面（自适应移动端 WebView 与桌面浏览器，支持浅色/深色主题）及 `/website/api/sites`、`/website/api/sites/toggle`、`/website/api/restart`、`/website/api/app-info` 配套接口；
+- **站点启停与一键重启**：支持开关切换站点启用状态并持久化至 JsonDB，点击「重启当前订阅」可直接调用 `restartSubscription` 通知客户端重启生效；
+- **宿主 App 信息调试面板**：内置 `queryAppInfo` 调用展示卡片，实时标识是否运行于 UZN 壳内，网格呈现版本、平台、设备形态与系统版本，并提供可折叠原始 JSON 响应与手动刷新按钮。
+
+---
+
 ## 2026-11-13
 
 ### 功能增强：openVideoPlayer 支持指定起播位置
