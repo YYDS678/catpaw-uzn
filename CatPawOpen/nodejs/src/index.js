@@ -50,8 +50,10 @@ export async function start(config) {
                 return null;
             }
 
+            // 需要客户端弹出原生对话框等待用户确认的 Action 给予更长超时时间
+            const requestTimeout = data?.action === 'restartSubscription' ? 60000 : 5000;
             const resp = await axios.post(`http://127.0.0.1:${port}/msg`, data, {
-                timeout: 5000,
+                timeout: requestTimeout,
                 headers: { 'Content-Type': 'application/json' },
             });
             console.log(`[messageToDart] 收到客户端响应(状态码 ${resp.status}):`, typeof resp.data === 'object' ? JSON.stringify(resp.data) : resp.data);

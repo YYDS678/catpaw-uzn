@@ -1,5 +1,6 @@
 import demo from './spider/video/demo.js';
 import demoWeb from './spider/video/demo_web.js';
+import registerWebsite, { getDisabledSiteKeys } from './website.js';
 
 const spiders = [demo, demoWeb];
 const spiderPrefix = '/spider';
@@ -17,6 +18,8 @@ export default async function router(fastify) {
         fastify.register(spider.api, { prefix: path });
         console.log('Register spider: ' + path);
     });
+    // 注册管理后台 /website 路由
+    await registerWebsite(fastify, { spiders, spiderPrefix });
     /**
      * @api {get} /check 检查
      */
@@ -45,11 +48,14 @@ export default async function router(fastify) {
                  * @param {import('fastify').FastifyReply} reply
                  */
                 async function (_request, reply) {
-                    const webSpider = spiders.find((s) => s.meta && s.meta.type === 7);
+                    const disabledSet = await getDisabledSiteKeys(fastify);
+                    const webSpider = spiders.find(
+                        (s) => s.meta && s.meta.type === 7 && !disabledSet.has(s.meta.key)
+                    );
                     if (webSpider) {
                         return reply.redirect(spiderPrefix + '/' + webSpider.meta.key + '/' + webSpider.meta.type + '/web');
                     }
-                    reply.code(404).send({ message: 'No type 7 web spider registered' });
+                    reply.code(404).send({ message: 'No enabled type 7 web spider registered' });
                 }
             );
             fastify.get(
@@ -78,7 +84,11 @@ export default async function router(fastify) {
                         },
                         color: fastify.config.color || [],
                     };
+                    const disabledSet = await getDisabledSiteKeys(fastify);
                     spiders.forEach((spider) => {
+                        if (disabledSet.has(spider.meta.key)) {
+                            return;
+                        }
                         let meta = Object.assign({}, spider.meta);
                         meta.api = spiderPrefix + '/' + meta.key + '/' + meta.type;
                         meta.key = 'nodejs_' + meta.key;
