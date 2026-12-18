@@ -58,7 +58,8 @@ export default defineConfig({
                 { text: '跳转原生搜索 (openSearch)', link: '/guide/actions/open-search' },
                 { text: '读取最近观看记录 (queryHistory)', link: '/guide/actions/query-history' },
                 { text: '打开视频详情页 (openVodDetail)', link: '/guide/actions/open-vod-detail' },
-                { text: '打开视频播放页 (openVideoPlayer)', link: '/guide/actions/open-video-player' }
+                { text: '打开视频播放页 (openVideoPlayer)', link: '/guide/actions/open-video-player' },
+                { text: '重启当前订阅 (restartSubscription)', link: '/guide/actions/restart-subscription' }
               ]
             },
             { text: '变更记录', link: '/guide/changelog' }
